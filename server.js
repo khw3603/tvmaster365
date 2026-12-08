@@ -57,6 +57,8 @@ app.get('/', (req, res) => {
       ? `<meta name="google-site-verification" content="${process.env.GOOGLE_SITE_VERIFICATION}">` : '',
     `<link rel="sitemap" type="application/xml" title="사이트맵" href="/sitemap.xml">`,
     `<link rel="alternate" type="application/rss+xml" title="TV마스터365 블로그" href="/rss.xml">`,
+    `<link rel="alternate" hreflang="ko" href="${siteUrl}/">`,
+    `<link rel="alternate" hreflang="x-default" href="${siteUrl}/">`,
   ].filter(Boolean).join('\n');
 
   // JSON-LD 구조화 데이터
@@ -64,11 +66,15 @@ app.get('/', (req, res) => {
   const faqEntities = (d.faq || []).map(f =>
     `{"@type":"Question","name":${escJ(f.q)},"acceptedAnswer":{"@type":"Answer","text":${escJ(f.a)}}}`
   ).join(',');
+  const faviconUrl = `${siteUrl}/favicon.svg`;
+  const logoUrl = ogImgUrl || faviconUrl;
+  const today = new Date().toISOString().split('T')[0];
   const jsonLd = [
-    `<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"TV마스터365","alternateName":"TV마스터365 — TV 벽걸이 설치 전문","url":"${siteUrl}/","potentialAction":{"@type":"SearchAction","target":{"@type":"EntryPoint","urlTemplate":"${siteUrl}/blog?q={search_term_string}"},"query-input":"required name=search_term_string"}}</script>`,
-    `<script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","name":${escJ(d.company)},"url":"${siteUrl}/","telephone":${escJ(d.phone)},"address":{"@type":"PostalAddress","streetAddress":"소사로730번길 58, 5동 지2호","addressLocality":"부천시","addressRegion":"경기도","addressCountry":"KR"},"areaServed":["서울","경기","인천"],"openingHours":["Mo-Fr 09:30-18:00","Sa 09:00-13:00"]${ogImgUrl ? `,"image":${escJ(ogImgUrl)}` : ''}}</script>`,
-    `<script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","name":${escJ(d.company)},"url":"${siteUrl}/","contactPoint":{"@type":"ContactPoint","telephone":${escJ(d.phone)},"contactType":"customer service","availableLanguage":"Korean"}}</script>`,
+    `<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebSite","name":"TV마스터365","alternateName":"TV마스터365 — TV 벽걸이 설치 전문","url":"${siteUrl}/","dateModified":"${today}","potentialAction":{"@type":"SearchAction","target":{"@type":"EntryPoint","urlTemplate":"${siteUrl}/blog?q={search_term_string}"},"query-input":"required name=search_term_string"}}</script>`,
+    `<script type="application/ld+json">{"@context":"https://schema.org","@type":"LocalBusiness","@id":"${siteUrl}/#localbusiness","name":${escJ(d.company)},"url":"${siteUrl}/","telephone":${escJ(d.phone)},"description":"서울·경기·인천 TV 벽걸이 설치 전문 업체. 무료 견적, 당일~익일 방문 시공, 배상책임보험 가입.","priceRange":"₩₩","image":${escJ(logoUrl)},"logo":{"@type":"ImageObject","url":${escJ(faviconUrl)}},"address":{"@type":"PostalAddress","streetAddress":"소사로730번길 58, 5동 지2호","addressLocality":"부천시","addressRegion":"경기도","postalCode":"14647","addressCountry":"KR"},"geo":{"@type":"GeoCoordinates","latitude":37.4832,"longitude":126.7836},"areaServed":["서울","경기","인천"],"openingHours":["Mo-Fr 09:30-18:00","Sa 09:00-13:00"],"hasMap":"https://map.naver.com/v5/search/TV%EB%B2%BD%EA%B1%B8%EC%9D%B4%EC%84%A4%EC%B9%98"}</script>`,
+    `<script type="application/ld+json">{"@context":"https://schema.org","@type":"Organization","@id":"${siteUrl}/#organization","name":${escJ(d.company)},"url":"${siteUrl}/","logo":{"@type":"ImageObject","url":${escJ(faviconUrl)}},"contactPoint":{"@type":"ContactPoint","telephone":${escJ(d.phone)},"contactType":"customer service","areaServed":"KR","availableLanguage":"Korean"},"sameAs":["https://blog.naver.com/tvmaster365","https://www.youtube.com/@tvmaster365"]}</script>`,
     faqEntities ? `<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[${faqEntities}]}</script>` : '',
+    `<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","@id":"${siteUrl}/#webpage","url":"${siteUrl}/","name":"TV마스터365 — TV 벽걸이 설치 전문","description":${escJ(ogDesc)},"inLanguage":"ko","dateModified":"${today}","speakable":{"@type":"SpeakableSpecification","cssSelector":["h1",".sec-title","[data-speakable]"]}}</script>`,
   ].filter(Boolean).join('\n');
 
   let html = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
@@ -337,8 +343,12 @@ app.get('/blog/:slug', (req, res) => {
   const html = `<!DOCTYPE html><html lang="ko"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${post.title} | TV마스터365</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/favicon.svg">
 <meta name="description" content="${(post.meta_description||'').replace(/"/g,'&quot;')}">
 <link rel="canonical" href="${SITE_URL}/blog/${post.slug}">
+<link rel="alternate" hreflang="ko" href="${SITE_URL}/blog/${post.slug}">
+<link rel="alternate" hreflang="x-default" href="${SITE_URL}/blog/${post.slug}">
 <meta property="og:type" content="article">
 <meta property="og:site_name" content="TV마스터365">
 <meta property="og:title" content="${post.title.replace(/"/g,'&quot;')} | TV마스터365">
@@ -509,8 +519,12 @@ app.get('/area/:region', (req, res) => {
   const html = `<!DOCTYPE html><html lang="ko"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${areaName} TV 벽걸이 설치 전문 | TV마스터365</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/favicon.svg">
 <meta name="description" content="${desc}">
 <link rel="canonical" href="${canonUrl}">
+<link rel="alternate" hreflang="ko" href="${canonUrl}">
+<link rel="alternate" hreflang="x-default" href="${canonUrl}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TV마스터365">
 <meta property="og:title" content="${areaName} TV 벽걸이 설치 전문 | TV마스터365">
@@ -699,8 +713,12 @@ app.get('/area/:regionSlug/:dong', (req, res, next) => {
   const html = `<!DOCTYPE html><html lang="ko"><head>
 <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${areaName} TV 벽걸이 설치 전문 | TV마스터365</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/favicon.svg">
 <meta name="description" content="${desc}">
 <link rel="canonical" href="${canonUrl}">
+<link rel="alternate" hreflang="ko" href="${canonUrl}">
+<link rel="alternate" hreflang="x-default" href="${canonUrl}">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="TV마스터365">
 <meta property="og:title" content="${areaName} TV 벽걸이 설치 전문 | TV마스터365">
