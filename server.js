@@ -326,7 +326,7 @@ app.post('/api/posts', upload.single('thumbnail'), (req, res) => {
   };
   posts.unshift(post);
   savePosts(posts);
-  res.json({ ok: true, id: post.id, slug: post.slug, url: `/blog/${post.slug}` });
+  res.json({ ok: true, id: post.id, slug: post.slug, url: `/blog/${post.slug}`, thumbnail_url: post.thumbnail_url });
 });
 
 // 포스트 삭제

@@ -1411,15 +1411,19 @@ function showToast(msg,isErr) {
     });
   }
 
-  /* ── 슬러그 ── */
+  /* ── 슬러그 (지역명 중복 방지) ── */
   function bgMakeSlug(title, region) {
-    const base = ((region ? region + ' ' : '') + title)
-      .trim()
+    let combined = title.trim();
+    if (region) {
+      const rWords = region.trim().split(/\s+/);
+      const alreadyIn = rWords.every(w => combined.includes(w));
+      if (!alreadyIn) combined = region.trim() + ' ' + combined;
+    }
+    return combined
       .replace(/[·—\s]+/g, '-')
       .replace(/[^\w가-힣\-]/g, '')
       .replace(/-+/g, '-')
-      .slice(0, 70);
-    return base + '-' + Date.now().toString(36);
+      .slice(0, 80) + '-' + Date.now().toString(36);
   }
 
   /* ── 결과 블록 헬퍼 ── */
@@ -1609,6 +1613,25 @@ function showToast(msg,isErr) {
       btn.textContent = '✓ 게시 완료!'; btn.style.background = '#2d6042';
       msg.style.color = '#188038';
       msg.innerHTML = `게시됨: <a href="${j.url}" target="_blank" style="color:#D42B2B;font-weight:700;">${j.url} ↗</a>`;
+
+      /* REAL TALK 자동 링크 연동 */
+      if (typeof DATA !== 'undefined' && DATA) {
+        DATA.reviews = DATA.reviews || [];
+        const existing = DATA.reviews.find(r => r.blogtitle === parsed.post_title);
+        if (existing) {
+          existing.link = j.url;
+        } else {
+          const tmp = document.createElement('div');
+          tmp.innerHTML = parsed.body_html;
+          const excerpt = tmp.textContent.replace(/\s+/g, ' ').trim().slice(0, 300);
+          DATA.reviews.unshift({ blogtitle: parsed.post_title, text: excerpt || parsed.meta_description, apt: region || '', img: j.thumbnail_url || '', link: j.url });
+        }
+        try {
+          await apiSave(DATA);
+          await renderPublic(DATA);
+          renderAdmList('reviews', DATA.reviews||[], r=>({title:r.apt||'후기', sub:(r.blogtitle||r.text||'').slice(0,40)}));
+        } catch(e2) { console.warn('REAL TALK 자동 링크 실패:', e2); }
+      }
     } catch(e) {
       btn.disabled = false; btn.style.background = '';
       btn.textContent = '🌐 tvmaster365.co.kr에 게시';
