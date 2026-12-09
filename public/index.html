@@ -1316,21 +1316,40 @@ function showToast(msg,isErr) {
     });
   }
 
+  let bgDragSrc = -1;
+
   function bgRenderPhotos() {
     const list = document.getElementById('bg-photolist');
     list.innerHTML = '';
     bgImages.forEach((img, i) => {
       const card = document.createElement('div');
-      card.style.cssText = 'display:flex;gap:8px;align-items:flex-start;background:#F9F7F4;border:1px solid #EDE8DC;border-radius:4px;padding:7px';
+      card.draggable = true;
+      card.dataset.idx = i;
+      card.style.cssText = 'display:flex;gap:8px;align-items:flex-start;background:#F9F7F4;border:1.5px solid #EDE8DC;border-radius:4px;padding:7px;transition:opacity .15s,border-color .15s;cursor:default';
+
+      /* 드래그 핸들 */
+      const handle = document.createElement('div');
+      handle.style.cssText = 'display:flex;flex-direction:column;justify-content:center;align-items:center;gap:3px;padding:4px 2px;cursor:grab;flex-shrink:0;opacity:.45;user-select:none';
+      handle.title = '드래그해서 순서 변경';
+      for (let d = 0; d < 3; d++) {
+        const dot = document.createElement('div');
+        dot.style.cssText = 'width:14px;height:2px;background:#9A9078;border-radius:2px';
+        handle.appendChild(dot);
+      }
+
+      /* 썸네일 */
       const thumb = document.createElement('img');
       thumb.src = img.dataUrl;
       thumb.style.cssText = 'width:56px;height:56px;object-fit:cover;border-radius:3px;border:1px solid #EDE8DC;flex-shrink:0';
+
+      /* 정보 영역 */
       const info = document.createElement('div');
       info.style.cssText = 'flex:1;min-width:0';
       const fname = document.createElement('div');
       fname.style.cssText = 'font-size:10px;color:#9A9078;margin-bottom:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
       fname.textContent = `사진 ${i+1} · ${img.name.length > 20 ? img.name.slice(0,20)+'…' : img.name}`;
       info.appendChild(fname);
+
       const pills = document.createElement('div');
       pills.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;margin-bottom:5px';
       const isCustom = !BG_ROLES.find(r => r.id === img.role);
@@ -1342,7 +1361,7 @@ function showToast(msg,isErr) {
         pills.appendChild(p);
       });
       info.appendChild(pills);
-      /* 직접 입력 */
+
       const customInput = document.createElement('input');
       customInput.type = 'text';
       customInput.placeholder = '직접 입력…';
@@ -1352,15 +1371,53 @@ function showToast(msg,isErr) {
         const v = customInput.value.trim();
         if (v) { img.role = v; img.customLabel = v; }
         customInput.style.borderColor = v ? 'var(--accent)' : '#DCD3C0';
-        pills.querySelectorAll('button').forEach(p => p.style.background = '#fff');
-        pills.querySelectorAll('button').forEach(p => p.style.color = '#6B6353');
+        pills.querySelectorAll('button').forEach(p => { p.style.background='#fff'; p.style.color='#6B6353'; });
       };
       info.appendChild(customInput);
+
+      /* 삭제 버튼 */
       const del = document.createElement('button');
       del.style.cssText = 'width:20px;height:20px;border-radius:50%;background:#DCD3C0;color:#6B6353;border:none;cursor:pointer;font-size:11px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-family:inherit';
       del.innerHTML = '✕';
-      del.onclick = () => { bgImages.splice(i,1); bgRenderPhotos(); };
-      card.append(thumb, info, del);
+      del.onclick = () => { bgImages.splice(i, 1); bgRenderPhotos(); };
+
+      card.append(handle, thumb, info, del);
+
+      /* ── 드래그 앤 드롭 이벤트 ── */
+      card.addEventListener('dragstart', e => {
+        bgDragSrc = i;
+        e.dataTransfer.effectAllowed = 'move';
+        setTimeout(() => { card.style.opacity = '0.4'; }, 0);
+      });
+      card.addEventListener('dragend', () => {
+        card.style.opacity = '1';
+        list.querySelectorAll('[data-idx]').forEach(c => {
+          c.style.borderColor = '#EDE8DC';
+          c.style.borderStyle = 'solid';
+        });
+      });
+      card.addEventListener('dragover', e => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (parseInt(card.dataset.idx) !== bgDragSrc) {
+          card.style.borderColor = 'var(--accent)';
+          card.style.borderStyle = 'dashed';
+        }
+      });
+      card.addEventListener('dragleave', () => {
+        card.style.borderColor = '#EDE8DC';
+        card.style.borderStyle = 'solid';
+      });
+      card.addEventListener('drop', e => {
+        e.preventDefault();
+        const to = parseInt(card.dataset.idx);
+        if (bgDragSrc === -1 || bgDragSrc === to) return;
+        const moved = bgImages.splice(bgDragSrc, 1)[0];
+        bgImages.splice(to, 0, moved);
+        bgDragSrc = -1;
+        bgRenderPhotos();
+      });
+
       list.appendChild(card);
     });
   }
