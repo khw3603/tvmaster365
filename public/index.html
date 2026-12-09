@@ -693,10 +693,10 @@ img{max-width:100%;display:block}a{color:inherit;text-decoration:none}button{fon
             <!-- 입력 -->
             <div>
               <div class="adm-card" style="margin-bottom:12px">
-                <div style="font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--fg3);text-transform:uppercase;margin-bottom:10px">시공 사진 <span style="font-weight:400;text-transform:none">(최대 6장)</span></div>
+                <div style="font-size:11px;font-weight:700;letter-spacing:.06em;color:var(--fg3);text-transform:uppercase;margin-bottom:10px">시공 사진 <span style="font-weight:400;text-transform:none">(최대 15장)</span></div>
                 <div id="bg-dropzone" style="border:2px dashed #B8A898;border-radius:6px;padding:20px;text-align:center;cursor:pointer;font-size:13px;color:#4A4337;transition:background .15s;background:#F5EFE6" onclick="document.getElementById('bg-fileinput').click()">
                   📷 사진 클릭 또는 드래그
-                  <small style="display:block;font-size:11px;margin-top:4px;color:#8A7A6A">설치 전·후, 벽면, 거치대, 선정리 등 (최대 6장)</small>
+                  <small style="display:block;font-size:11px;margin-top:4px;color:#8A7A6A">설치 전·후, 벽면, 거치대, 선정리 등 (최대 15장)</small>
                 </div>
                 <input type="file" id="bg-fileinput" accept="image/*" multiple hidden>
                 <div id="bg-photolist" style="display:flex;flex-direction:column;gap:8px;margin-top:10px"></div>
@@ -1256,9 +1256,10 @@ function showToast(msg,isErr) {
    ═══════════════════════════════════════════════ */
 (function() {
   const BG_ROLES = [
-    { id:'before', label:'시공 전' },
-    { id:'during', label:'작업 중' },
-    { id:'after',  label:'시공 후' },
+    { id:'before',  label:'시공 전' },
+    { id:'prepare', label:'작업 준비' },
+    { id:'during',  label:'작업 중' },
+    { id:'after',   label:'시공 후' },
   ];
   const bgImages = [];
 
@@ -1298,8 +1299,8 @@ function showToast(msg,isErr) {
   };
 
   function bgAddFiles(files) {
-    const rem = 6 - bgImages.length;
-    if (rem <= 0) { bgErr('사진은 최대 6장입니다.'); return; }
+    const rem = 15 - bgImages.length;
+    if (rem <= 0) { bgErr('사진은 최대 15장입니다.'); return; }
     files.filter(f => f.type.startsWith('image/')).slice(0, rem).forEach(file => {
       const reader = new FileReader();
       reader.onload = () => {
@@ -1327,15 +1328,30 @@ function showToast(msg,isErr) {
       fname.textContent = `사진 ${i+1} · ${img.name.length > 20 ? img.name.slice(0,20)+'…' : img.name}`;
       info.appendChild(fname);
       const pills = document.createElement('div');
-      pills.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px';
+      pills.style.cssText = 'display:flex;flex-wrap:wrap;gap:4px;margin-bottom:5px';
+      const isCustom = !BG_ROLES.find(r => r.id === img.role);
       BG_ROLES.forEach(r => {
         const p = document.createElement('button');
         p.style.cssText = 'font-size:11px;padding:2px 8px;border-radius:20px;border:1px solid #DCD3C0;background:'+(img.role===r.id?'var(--accent)':'#fff')+';cursor:pointer;color:'+(img.role===r.id?'#fff':'#6B6353')+';font-family:inherit';
         p.textContent = r.label;
-        p.onclick = () => { img.role = r.id; bgRenderPhotos(); };
+        p.onclick = () => { img.role = r.id; img.customLabel = ''; bgRenderPhotos(); };
         pills.appendChild(p);
       });
       info.appendChild(pills);
+      /* 직접 입력 */
+      const customInput = document.createElement('input');
+      customInput.type = 'text';
+      customInput.placeholder = '직접 입력…';
+      customInput.value = isCustom ? (img.customLabel || img.role) : (img.customLabel || '');
+      customInput.style.cssText = 'width:110px;padding:2px 8px;font-size:11px;border:1px solid '+(isCustom?'var(--accent)':'#DCD3C0')+';border-radius:20px;font-family:inherit;color:#4A4337;background:#fff;outline:none';
+      customInput.oninput = () => {
+        const v = customInput.value.trim();
+        if (v) { img.role = v; img.customLabel = v; }
+        customInput.style.borderColor = v ? 'var(--accent)' : '#DCD3C0';
+        pills.querySelectorAll('button').forEach(p => p.style.background = '#fff');
+        pills.querySelectorAll('button').forEach(p => p.style.color = '#6B6353');
+      };
+      info.appendChild(customInput);
       const del = document.createElement('button');
       del.style.cssText = 'width:20px;height:20px;border-radius:50%;background:#DCD3C0;color:#6B6353;border:none;cursor:pointer;font-size:11px;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-family:inherit';
       del.innerHTML = '✕';
