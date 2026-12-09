@@ -1262,6 +1262,30 @@ function showToast(msg,isErr) {
   ];
   const bgImages = [];
 
+  /* localStorage 자동저장 필드 */
+  const BG_STORE = 'tvmaster365_bg_fields';
+  function bgLoadFields() {
+    try {
+      const s = JSON.parse(localStorage.getItem(BG_STORE) || '{}');
+      ['bg-apikey','bg-contact','bg-phone','bg-bracket','bg-wall','bg-price','bg-features'].forEach(id => {
+        const el = document.getElementById(id); if (el && s[id]) el.value = s[id];
+      });
+    } catch(e) {}
+  }
+  function bgSaveField(id) {
+    try {
+      const s = JSON.parse(localStorage.getItem(BG_STORE) || '{}');
+      const el = document.getElementById(id); if (el) s[id] = el.value;
+      localStorage.setItem(BG_STORE, JSON.stringify(s));
+    } catch(e) {}
+  }
+  /* 저장 대상 필드에 이벤트 등록 */
+  ['bg-apikey','bg-contact','bg-phone','bg-bracket','bg-wall','bg-price','bg-features'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('input', () => bgSaveField(id));
+  });
+  bgLoadFields();
+
   /* 드롭존 */
   const dz = document.getElementById('bg-dropzone');
   if (!dz) return;
@@ -1533,9 +1557,9 @@ function showToast(msg,isErr) {
   /* 초기화 */
   window.bgReset = function() {
     bgImages.length=0; bgRenderPhotos();
-    ['bg-address','bg-tvsize','bg-bracket','bg-wall','bg-price','bg-features','bg-contact','bg-phone'].forEach(id=>{
-      const el=document.getElementById(id); if(el) el.value='';
-    });
+    /* 주소·TV크기만 초기화, 나머지(담당자·연락처 등)는 localStorage 값 유지 */
+    ['bg-address','bg-tvsize'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
+    bgLoadFields();
     document.getElementById('bg-output').innerHTML='<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 20px;text-align:center;color:var(--fg3);gap:8px"><div style="font-size:36px;opacity:.4">📋</div><div>API 키와 사진, 시공 정보를 입력하고<br>생성 버튼을 누르세요</div></div>';
     document.getElementById('bg-outsub').textContent='초안을 생성하면 여기에 나타납니다';
     document.getElementById('bg-newbtn').style.display='none';
