@@ -1257,6 +1257,7 @@ function showToast(msg,isErr) {
    블로그 생성기 (관리자 패널 내장)
    ═══════════════════════════════════════════════ */
 (function() {
+  'use strict';
   const BG_ROLES = [
     { id:'before',  label:'시공 전' },
     { id:'prepare', label:'작업 준비' },
@@ -1264,6 +1265,7 @@ function showToast(msg,isErr) {
     { id:'after',   label:'시공 후' },
   ];
   const bgImages = [];
+  const EMPTY_MSG = '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 20px;text-align:center;color:var(--fg3);gap:8px"><div style="font-size:36px;opacity:.4">📋</div><div>API 키와 사진, 시공 정보를 입력하고<br>생성 버튼을 누르세요</div></div>';
 
   /* localStorage 자동저장 필드 */
   const BG_STORE = 'tvmaster365_bg_fields';
@@ -1369,214 +1371,393 @@ function showToast(msg,isErr) {
   }
   function bgClearErr() { document.getElementById('bg-error').style.display = 'none'; }
 
-  /* 파싱 — [📷 사진N] 태그 분리 */
-  function bgParseSegs(text) {
-    const segs = []; const re = /\[📷\s*사진\s*(\d+)[^\]]*\]/g;
-    let last = 0, m;
-    while ((m = re.exec(text)) !== null) {
-      const before = text.slice(last, m.index).trim();
-      if (before) segs.push({ type:'text', content:before });
-      const n = parseInt(m[1]);
-      segs.push({ type:'photo', n, img:bgImages[n-1] });
-      last = m.index + m[0].length;
+  /* ── 섹션 추출 (##TAG## 구분자) ── */
+  function bgExtractSection(text, tag) {
+    const start = text.indexOf(`##${tag}##`);
+    if (start === -1) return '';
+    const after = start + tag.length + 4;
+    const tags = ['##TITLE##','##META##','##HTML##','##HASHTAGS##','##END##'];
+    let end = text.length;
+    for (const t of tags) {
+      if (t === `##${tag}##`) continue;
+      const pos = text.indexOf(t, after);
+      if (pos !== -1 && pos < end) end = pos;
     }
-    const tail = text.slice(last).trim();
-    if (tail) segs.push({ type:'text', content:tail });
-    return segs;
+    return text.slice(after, end).trim();
   }
 
-  /* 결과 렌더 */
-  function bgRenderResult(text, address) {
+  /* ── 이미지 리사이즈 ── */
+  async function bgResizeImage(dataUrl, maxW=900, quality=0.72) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, maxW / img.width);
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale);
+        c.height = Math.round(img.height * scale);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL('image/jpeg', quality));
+      };
+      img.src = dataUrl;
+    });
+  }
+
+  /* ── [📷 사진 삽입 위치] → <img> 주입 ── */
+  function bgInjectPhotos(html, dataUrls) {
+    let i = 0;
+    return html.replace(/<p[^>]*>[^<]*\[📷[^\]]*\][^<]*<\/p>(\s*<br\s*\/?>)?/gi, () => {
+      if (i >= dataUrls.length) return '';
+      return `<p style="text-align:center;"><img src="${dataUrls[i++]}" style="max-width:100%;height:auto;border-radius:4px;margin:8px 0;display:block;margin-left:auto;margin-right:auto;"/></p>`;
+    });
+  }
+
+  /* ── 슬러그 ── */
+  function bgMakeSlug(title, region) {
+    const base = ((region ? region + ' ' : '') + title)
+      .trim()
+      .replace(/[·—\s]+/g, '-')
+      .replace(/[^\w가-힣\-]/g, '')
+      .replace(/-+/g, '-')
+      .slice(0, 70);
+    return base + '-' + Date.now().toString(36);
+  }
+
+  /* ── 결과 블록 헬퍼 ── */
+  function bgMakeBlock(title, sub) {
+    const el = document.createElement('div');
+    el.style.cssText = 'background:#fff;border:1px solid #EDE8DC;border-radius:6px;margin-bottom:10px;overflow:hidden;';
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;background:#F9F7F4;padding:9px 14px;border-bottom:1px solid #EDE8DC;';
+    const lw = document.createElement('div');
+    const lbl = document.createElement('div');
+    lbl.style.cssText = 'font-size:11px;font-weight:700;color:#4A4337;';
+    lbl.textContent = title;
+    const slbl = document.createElement('div');
+    slbl.style.cssText = 'font-size:10px;color:#8A8064;margin-top:1px;';
+    slbl.textContent = sub;
+    lw.appendChild(lbl); lw.appendChild(slbl);
+    head.appendChild(lw);
+    const body = document.createElement('div');
+    el.appendChild(head); el.appendChild(body);
+    return { el, head, body };
+  }
+  function bgMakeCopyBtn(label, fn) {
+    const b = document.createElement('button');
+    b.style.cssText = 'font-size:11px;border:1px solid #EDE8DC;background:#fff;border-radius:4px;padding:3px 10px;cursor:pointer;color:#4A4337;white-space:nowrap;font-family:inherit';
+    b.textContent = label;
+    b.onclick = () => { navigator.clipboard.writeText(fn()); b.textContent='복사됨'; setTimeout(()=>b.textContent=label, 1800); };
+    return b;
+  }
+  async function bgCopyRich(html) {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({'text/html': new Blob([html], {type:'text/html'})})]);
+      return true;
+    } catch(e) {
+      const el = document.createElement('div');
+      el.innerHTML = html; el.style.cssText = 'position:fixed;left:-9999px;top:0;';
+      document.body.appendChild(el);
+      const range = document.createRange(); range.selectNodeContents(el);
+      const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+      const ok = document.execCommand('copy'); sel.removeAllRanges(); document.body.removeChild(el);
+      return ok;
+    }
+  }
+
+  /* ── 결과 렌더 (beauty-naver 스타일) ── */
+  function bgRenderResult(parsed, address) {
     const area = document.getElementById('bg-output');
     area.innerHTML = '';
     document.getElementById('bg-newbtn').style.display = '';
-    document.getElementById('bg-outsub').textContent = '단계별로 복사 → 네이버 블로그에서 붙여넣기';
+    document.getElementById('bg-outsub').textContent = '각 섹션 복사 → 네이버 블로그 / 홈페이지 게시';
 
-    const segs = bgParseSegs(text);
-    const title = text.split('\n').find(l => l.trim()) || '';
+    /* 블록 1: 제목 */
+    const b1 = bgMakeBlock('📌 블로그 제목', '30자 이내 — 네이버 블로그 제목 칸에 붙여넣기');
+    b1.head.appendChild(bgMakeCopyBtn('복사', () => parsed.post_title));
+    b1.body.style.cssText = 'font-weight:700;font-size:15px;padding:14px;color:#1E1E1E;';
+    b1.body.textContent = parsed.post_title;
+    area.appendChild(b1.el);
 
-    /* 안내 */
-    const guide = document.createElement('div');
-    guide.style.cssText = 'background:#f5f9f5;border:1px solid #c8dfc8;border-radius:5px;padding:9px 12px;font-size:11px;color:#3a5a3a;line-height:1.7;margin-bottom:12px';
-    guide.innerHTML = '<b>사용법</b> — 번호 순서대로 [텍스트 복사] 또는 [이미지 복사] → 네이버 블로그 에디터에서 <b>Ctrl+V</b>';
-    area.appendChild(guide);
+    /* 블록 2: 요약 */
+    const b2 = bgMakeBlock('🔍 요약 설명', '블로그 발행 시 요약 칸에 붙여넣기');
+    b2.head.appendChild(bgMakeCopyBtn('복사', () => parsed.meta_description));
+    b2.body.style.cssText = 'color:#555;padding:14px;font-size:13px;line-height:1.8;';
+    b2.body.textContent = parsed.meta_description;
+    area.appendChild(b2.el);
+
+    /* 블록 3: 본문 */
+    const b3 = bgMakeBlock('📝 본문 HTML', '네이버 편집기 클릭 후 서식 복사 → Ctrl+V');
+    const naverBtn = document.createElement('button');
+    naverBtn.style.cssText = 'display:inline-flex;align-items:center;gap:5px;background:#03C75A;color:#fff;border:none;border-radius:4px;padding:5px 12px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;font-family:inherit';
+    naverBtn.textContent = '🟢 서식 복사 → 네이버 Ctrl+V';
+    naverBtn.onclick = async () => {
+      const ok = await bgCopyRich(parsed.body_html);
+      if (ok) { naverBtn.textContent='✓ 복사됨! Ctrl+V'; setTimeout(()=>{ naverBtn.textContent='🟢 서식 복사 → 네이버 Ctrl+V'; }, 2500); }
+    };
+    b3.head.appendChild(naverBtn);
+
+    const tabBar = document.createElement('div');
+    tabBar.style.cssText = 'display:flex;border-bottom:1px solid #EDE8DC;';
+    const t1 = document.createElement('button');
+    t1.style.cssText = 'padding:7px 14px;font-size:12px;font-weight:700;border:none;background:none;color:#D42B2B;border-bottom:2px solid #D42B2B;margin-bottom:-1px;cursor:pointer;font-family:inherit';
+    t1.textContent = '미리보기';
+    const t2 = document.createElement('button');
+    t2.style.cssText = 'padding:7px 14px;font-size:12px;font-weight:700;border:none;background:none;color:#8A8064;border-bottom:2px solid transparent;margin-bottom:-1px;cursor:pointer;font-family:inherit';
+    t2.textContent = 'HTML 백업';
+    tabBar.appendChild(t1); tabBar.appendChild(t2);
+
+    const p1 = document.createElement('div');
+    p1.style.cssText = 'padding:16px;';
+    const pv = document.createElement('div');
+    pv.innerHTML = parsed.body_html;
+    pv.style.cssText = 'font-size:13.5px;line-height:1.9;color:#1E1E1E;';
+    pv.querySelectorAll('p').forEach(el => {
+      if (el.textContent.includes('[📷')) {
+        const ph = document.createElement('div');
+        ph.style.cssText = 'background:#F0F2F5;border:1px dashed #B0BAC8;border-radius:4px;padding:14px;text-align:center;font-size:12px;color:#888;margin:14px 0;';
+        ph.textContent = el.textContent.trim();
+        el.replaceWith(ph);
+      }
+    });
+    p1.appendChild(pv);
+
+    const p2 = document.createElement('div');
+    const hCopyBtn = document.createElement('button');
+    hCopyBtn.style.cssText = 'margin:10px;font-size:12px;padding:5px 12px;background:#4A4337;color:#fff;border:none;border-radius:4px;cursor:pointer;font-family:inherit';
+    hCopyBtn.textContent = 'HTML 전체 복사';
+    hCopyBtn.onclick = () => { navigator.clipboard.writeText(parsed.body_html); hCopyBtn.textContent='복사됨!'; setTimeout(()=>hCopyBtn.textContent='HTML 전체 복사',1800); };
+    const cb = document.createElement('pre');
+    cb.style.cssText = 'background:#1E1E1E;color:#D4D4D4;padding:14px;font-size:11.5px;font-family:monospace;line-height:1.6;white-space:pre-wrap;word-break:break-all;max-height:380px;overflow-y:auto;margin:0;';
+    cb.textContent = parsed.body_html;
+    p2.appendChild(hCopyBtn); p2.appendChild(cb);
+    p2.style.display = 'none';
+
+    t1.onclick = () => { t1.style.color='#D42B2B'; t1.style.borderBottomColor='#D42B2B'; t2.style.color='#8A8064'; t2.style.borderBottomColor='transparent'; p1.style.display=''; p2.style.display='none'; };
+    t2.onclick = () => { t2.style.color='#D42B2B'; t2.style.borderBottomColor='#D42B2B'; t1.style.color='#8A8064'; t1.style.borderBottomColor='transparent'; p2.style.display=''; p1.style.display='none'; };
+
+    b3.body.style.padding = '0';
+    b3.body.appendChild(tabBar); b3.body.appendChild(p1); b3.body.appendChild(p2);
+    area.appendChild(b3.el);
+
+    /* 블록 4: 해시태그 */
+    const tagList = parsed.hashtags.split(/\s+/).filter(t => t.startsWith('#'));
+    const b4 = bgMakeBlock('🏷️ 해시태그', `총 ${tagList.length}개 · 클릭 → 복사 → 네이버 태그 입력칸 Ctrl+V`);
+    b4.body.style.padding = '0';
+    const hint = document.createElement('div');
+    hint.style.cssText = 'font-size:11px;color:#8A8064;padding:8px 14px 4px;';
+    hint.textContent = '태그 클릭 → 복사 → 네이버 태그 입력칸에 Ctrl+V → Enter 반복';
+    b4.body.appendChild(hint);
+    const chips = document.createElement('div');
+    chips.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;padding:8px 14px 14px;';
+    tagList.forEach(tag => {
+      const chip = document.createElement('button');
+      chip.style.cssText = 'background:#EDE8DC;color:#4A4337;border:1px solid #DCD3C0;border-radius:20px;padding:5px 12px;font-size:12px;cursor:pointer;font-family:inherit';
+      chip.textContent = tag;
+      chip.onclick = () => {
+        navigator.clipboard.writeText(tag.replace(/^#/, ''));
+        chip.style.cssText = 'background:#2d6042;color:#fff;border:1px solid #2d6042;border-radius:20px;padding:5px 12px;font-size:12px;cursor:pointer;font-family:inherit';
+        chip.textContent = '✓ ' + tag;
+        setTimeout(() => { chip.style.cssText = 'background:#EDE8DC;color:#4A4337;border:1px solid #DCD3C0;border-radius:20px;padding:5px 12px;font-size:12px;cursor:pointer;font-family:inherit'; chip.textContent = tag; }, 1500);
+      };
+      chips.appendChild(chip);
+    });
+    b4.body.appendChild(chips);
+    area.appendChild(b4.el);
+
+    /* 홈페이지 게시 버튼 */
+    const regWrap = document.createElement('div');
+    regWrap.style.cssText = 'margin-top:4px;padding:12px 14px;background:#EBF5FF;border:1px solid #B0C4E8;border-radius:6px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;';
+    const regBtn = document.createElement('button');
+    regBtn.style.cssText = 'background:#D42B2B;color:#fff;border:none;border-radius:5px;padding:9px 18px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap;font-family:inherit';
+    regBtn.textContent = '🌐 tvmaster365.co.kr에 게시';
+    const regMsg = document.createElement('span');
+    regMsg.style.cssText = 'font-size:12px;color:#555;line-height:1.5;';
+    regMsg.textContent = '/blog/[주소]로 공개됩니다 · sitemap·RSS 자동 등록';
+    regBtn.onclick = () => bgRegisterPost(parsed, address, regBtn, regMsg);
+    regWrap.appendChild(regBtn); regWrap.appendChild(regMsg);
+    area.appendChild(regWrap);
 
     /* REAL TALK 추가 버튼 */
     const rtBtn = document.createElement('button');
-    rtBtn.style.cssText = 'width:100%;background:var(--accent);color:#fff;border:none;border-radius:5px;padding:10px;font-size:13px;font-weight:700;cursor:pointer;margin-bottom:12px;font-family:inherit';
+    rtBtn.style.cssText = 'width:100%;background:var(--accent);color:#fff;border:none;border-radius:5px;padding:10px;font-size:13px;font-weight:700;cursor:pointer;margin-top:8px;font-family:inherit';
     rtBtn.textContent = '📌 REAL TALK에 추가 (고객 후기에 등록)';
-    rtBtn.onclick = () => bgAddToRealTalk(segs, title, address, rtBtn);
+    rtBtn.onclick = () => bgAddToRealTalk(parsed, address, rtBtn);
     area.appendChild(rtBtn);
-
-    /* 세그먼트 목록 */
-    const list = document.createElement('div');
-    list.style.cssText = 'display:flex;flex-direction:column;gap:8px';
-    segs.forEach((seg, i) => {
-      const card = document.createElement('div');
-      card.style.cssText = 'border:1.5px solid #EDE8DC;border-radius:5px;overflow:hidden';
-      const head = document.createElement('div');
-      head.style.cssText = 'display:flex;align-items:center;gap:8px;padding:7px 10px;background:#F6F1E7;border-bottom:1px solid #EDE8DC';
-      const num = document.createElement('span');
-      num.style.cssText = 'min-width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex-shrink:0;background:'+(seg.type==='photo'?'#7c4dff':'#3d6b8c');
-      num.textContent = i+1;
-      const lbl = document.createElement('span');
-      lbl.style.cssText = 'flex:1;font-size:11px;color:#6B6353';
-      lbl.textContent = seg.type==='photo' ? `📷 사진 ${seg.n} — ${BG_ROLES.find(r=>r.id===(seg.img?.role||''))?.label||'사진'}` : `텍스트 블록 ${i+1}`;
-      const btn = document.createElement('button');
-      btn.style.cssText = 'border:1px solid #DCD3C0;background:#fff;border-radius:3px;padding:4px 10px;font-size:11px;cursor:pointer;color:#4A4337;white-space:nowrap;flex-shrink:0;font-family:inherit';
-      btn.textContent = seg.type==='photo'?'이미지 복사':'텍스트 복사';
-      head.append(num, lbl, btn);
-      const body = document.createElement('div');
-      body.style.cssText = 'padding:10px 12px';
-      if (seg.type==='text') {
-        const ct = document.createElement('div');
-        ct.style.cssText = 'white-space:pre-wrap;font-size:12px;line-height:1.85;color:#2A2520;max-height:200px;overflow-y:auto';
-        ct.textContent = seg.content;
-        body.appendChild(ct);
-        btn.onclick = async () => {
-          try {
-            await navigator.clipboard.writeText(seg.content);
-            btn.textContent='복사됨 ✓'; btn.style.borderColor='#3d7a56'; btn.style.color='#2d6042'; btn.style.background='#edf7f1';
-            card.style.borderColor='#a5cfb0';
-            setTimeout(()=>{ btn.textContent='텍스트 복사'; btn.style.borderColor=''; btn.style.color=''; btn.style.background=''; card.style.borderColor=''; },2200);
-          } catch { btn.textContent='실패'; }
-        };
-      } else {
-        const row = document.createElement('div');
-        row.style.cssText = 'display:flex;gap:10px;align-items:flex-start';
-        if (seg.img?.dataUrl) {
-          const im = document.createElement('img');
-          im.src = seg.img.dataUrl;
-          im.style.cssText = 'width:90px;height:70px;object-fit:cover;border-radius:3px;border:1px solid #EDE8DC;flex-shrink:0';
-          row.appendChild(im);
-        }
-        const info = document.createElement('div');
-        info.style.cssText = 'flex:1;font-size:11px;color:#8A8064;line-height:1.6';
-        info.textContent = '이미지를 클립보드에 복사합니다. 네이버 에디터에서 Ctrl+V로 붙여넣기하세요.';
-        row.appendChild(info);
-        body.appendChild(row);
-        btn.onclick = async () => {
-          if (!seg.img?.dataUrl) return;
-          btn.textContent='준비 중…'; btn.disabled=true;
-          try {
-            const img2 = new Image(); img2.src = seg.img.dataUrl;
-            await new Promise(r=>{ img2.onload=r; img2.onerror=r; });
-            const ratio = Math.min(1, 1200/Math.max(img2.naturalWidth||1, img2.naturalHeight||1));
-            const cv = document.createElement('canvas');
-            cv.width=Math.round((img2.naturalWidth||100)*ratio); cv.height=Math.round((img2.naturalHeight||100)*ratio);
-            cv.getContext('2d').drawImage(img2,0,0,cv.width,cv.height);
-            const blob = await new Promise(r=>cv.toBlob(r,'image/png'));
-            await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);
-            btn.textContent='복사됨 ✓'; btn.style.borderColor='#3d7a56'; btn.style.color='#2d6042'; btn.style.background='#edf7f1'; btn.disabled=false;
-            card.style.borderColor='#a5cfb0';
-            setTimeout(()=>{ btn.textContent='이미지 복사'; btn.style.borderColor=''; btn.style.color=''; btn.style.background=''; card.style.borderColor=''; btn.disabled=false; },2500);
-          } catch(e) { btn.textContent='실패(우클릭→복사)'; btn.disabled=false; setTimeout(()=>{ btn.textContent='이미지 복사'; },3000); }
-        };
-      }
-      card.append(head, body);
-      list.appendChild(card);
-    });
-    area.appendChild(list);
-
-    /* 전체 텍스트 */
-    const allBtn = document.createElement('button');
-    allBtn.style.cssText = 'width:100%;border:1px solid #DCD3C0;background:#fff;border-radius:3px;padding:8px;font-size:12px;cursor:pointer;color:#4A4337;font-family:inherit;margin-top:12px';
-    allBtn.textContent = '전체 텍스트 한 번에 복사 (사진 위치 표시 포함)';
-    allBtn.onclick = async () => {
-      const full = segs.map(s=>s.type==='text'?s.content:`\n[ 📷 ${BG_ROLES.find(r=>r.id===(s.img?.role||''))?.label||'사진'} 사진 삽입 위치 ]\n`).join('\n\n');
-      await navigator.clipboard.writeText(full).catch(()=>{});
-      allBtn.textContent='복사됨 ✓'; setTimeout(()=>{ allBtn.textContent='전체 텍스트 한 번에 복사 (사진 위치 표시 포함)'; },2200);
-    };
-    area.appendChild(allBtn);
   }
 
-  /* REAL TALK 추가 */
-  async function bgAddToRealTalk(segs, title, address, btn) {
+  /* ── 홈페이지 게시 ── */
+  async function bgRegisterPost(parsed, region, btn, msg) {
+    btn.disabled = true; btn.textContent = '⏳ 게시 중...'; msg.style.color = '#888';
+    try {
+      const afterImg = bgImages.find(i => i.role === 'after') || bgImages[0];
+      const slug = bgMakeSlug(parsed.post_title, region);
+      const fd = new FormData();
+      fd.append('title', parsed.post_title);
+      fd.append('body', parsed.body_html);
+      fd.append('slug', slug);
+      fd.append('meta_description', parsed.meta_description);
+      fd.append('region', region || '');
+      if (afterImg) {
+        const byteStr = atob(afterImg.base64);
+        const ab = new ArrayBuffer(byteStr.length);
+        const ia = new Uint8Array(ab);
+        for (let i = 0; i < byteStr.length; i++) ia[i] = byteStr.charCodeAt(i);
+        fd.append('thumbnail', new Blob([ab], { type: afterImg.mediaType }), afterImg.name || 'thumbnail.jpg');
+      }
+      const res = await fetch('/api/posts', { method: 'POST', body: fd });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error || `서버 오류 ${res.status}`);
+      btn.textContent = '✓ 게시 완료!'; btn.style.background = '#2d6042';
+      msg.style.color = '#188038';
+      msg.innerHTML = `게시됨: <a href="${j.url}" target="_blank" style="color:#D42B2B;font-weight:700;">${j.url} ↗</a>`;
+    } catch(e) {
+      btn.disabled = false; btn.style.background = '';
+      btn.textContent = '🌐 tvmaster365.co.kr에 게시';
+      msg.style.color = '#EA4335'; msg.textContent = '오류: ' + e.message;
+    }
+  }
+
+  /* ── REAL TALK 추가 ── */
+  async function bgAddToRealTalk(parsed, address, btn) {
     btn.disabled = true; btn.textContent = '⏳ 처리 중…';
     try {
-      /* 시공 후 사진 우선, 없으면 첫 번째 사진 */
-      const afterImg = bgImages.find(i=>i.role==='after') || bgImages[0];
+      const afterImg = bgImages.find(i => i.role === 'after') || bgImages[0];
       let imgUrl = '';
       if (afterImg) {
-        const blob = await (async()=>{
-          const img2 = new Image(); img2.src = afterImg.dataUrl;
-          await new Promise(r=>{ img2.onload=r; img2.onerror=r; });
-          const cv = document.createElement('canvas');
-          cv.width=img2.naturalWidth; cv.height=img2.naturalHeight;
-          cv.getContext('2d').drawImage(img2,0,0);
-          return new Promise(r=>cv.toBlob(r, afterImg.mediaType||'image/jpeg',0.88));
-        })();
+        const byteStr = atob(afterImg.base64);
+        const ab = new ArrayBuffer(byteStr.length);
+        const ia = new Uint8Array(ab);
+        for (let i = 0; i < byteStr.length; i++) ia[i] = byteStr.charCodeAt(i);
+        const blob = new Blob([ab], { type: afterImg.mediaType });
         const fd = new FormData();
-        fd.append('file', blob, afterImg.name||'review.jpg');
-        const up = await fetch('/api/upload', { method:'POST', body:fd });
+        fd.append('file', blob, afterImg.name || 'review.jpg');
+        const up = await fetch('/api/upload', { method: 'POST', body: fd });
         const uj = await up.json();
         if (uj.url) imgUrl = uj.url;
       }
-
-      /* 제목 추출 */
-      const cleanTitle = title.replace(/^#+\s*/, '').trim();
-
-      /* 본문 추출: 헤딩 제거 후 첫 의미 있는 텍스트 300자 */
-      const bodyRaw = segs.filter(s=>s.type==='text')
-        .map(s=>s.content.replace(/^#{1,6}\s+.*/gm,'').trim())
-        .join('\n').trim();
-      const bodyLines = bodyRaw.split('\n').map(l=>l.trim()).filter(l=>l);
-      const excerpt = bodyLines.join(' ').replace(/\s+/g,' ').trim().slice(0,300);
-
-      const apt = address || '';
-
-      if (!DATA) { btn.disabled=false; btn.textContent='📌 REAL TALK에 추가 (고객 후기에 등록)'; showToast('데이터 로드 필요 — 먼저 로그인해주세요',true); return; }
+      /* HTML에서 텍스트 발췌 */
+      const tmp = document.createElement('div');
+      tmp.innerHTML = parsed.body_html;
+      const excerpt = tmp.textContent.replace(/\s+/g, ' ').trim().slice(0, 300);
+      if (!DATA) { btn.disabled=false; btn.textContent='📌 REAL TALK에 추가'; showToast('데이터 로드 필요 — 먼저 로그인해주세요',true); return; }
       DATA.reviews = DATA.reviews || [];
-      DATA.reviews.unshift({ blogtitle:cleanTitle, text:excerpt||cleanTitle, apt, img:imgUrl, link:'' });
+      DATA.reviews.unshift({ blogtitle: parsed.post_title, text: excerpt || parsed.meta_description, apt: address || '', img: imgUrl, link: '' });
       await apiSave(DATA);
       await renderPublic(DATA);
-      renderAdmList('reviews', DATA.reviews||[], r=>({title:r.apt||'후기', sub:r.text?.slice(0,40)+(r.text?.length>40?'…':'')||''}));
-
-      btn.textContent = '✓ REAL TALK에 추가 완료!'; btn.style.background='#2d6042';
+      renderAdmList('reviews', DATA.reviews||[], r=>({title:r.apt||'후기', sub:(r.blogtitle||r.text||'').slice(0,40)}));
+      btn.textContent = '✓ REAL TALK에 추가 완료!'; btn.style.background = '#2d6042';
       showToast('고객 후기에 추가되었습니다!');
-      setTimeout(()=>{ btn.disabled=false; btn.textContent='📌 REAL TALK에 추가 (고객 후기에 등록)'; btn.style.background=''; },3000);
+      setTimeout(() => { btn.disabled=false; btn.textContent='📌 REAL TALK에 추가 (고객 후기에 등록)'; btn.style.background=''; }, 3000);
     } catch(e) {
       btn.disabled=false; btn.textContent='📌 REAL TALK에 추가 (고객 후기에 등록)';
       showToast('추가 실패: '+e.message, true);
     }
   }
 
-  /* 생성 */
+  /* ── 시스템 프롬프트 ── */
+  function bgBuildPrompt() {
+    return `당신은 네이버 블로그 상위 노출 전문가이자 TV 벽걸이 설치 블로그 전문가입니다.
+첨부된 시공 사진을 꼼꼼히 분석하고, 시공 정보와 결합해 네이버 블로그 상위 노출에 최적화된 시공 후기 글을 작성하세요.
+
+=== 블로그 글 구성 (소제목 순서) ===
+① 시공 전 상황 (TV 크기, 벽면 상태, 고객 고민)
+② 시공 방법 상세 (브라켓·거치대 종류, 벽면 구조, 설치 과정)
+③ 시공 후 결과 (완성 사진 묘사, 선 정리, 고객 반응)
+④ TV마스터365 소개 (경력, 보험, A/S 보증)
+⑤ 가격 안내 + 문의 (예약 방법 포함)
+
+=== 네이버 블로그 SEO 핵심 원칙 ===
+1. 제목: 지역명+TV크기+시공방법 조합 키워드, 30자 이내
+2. 요약 설명: 핵심 키워드 포함 + 클릭 유도, 150자 이내
+3. 키워드: 지역명·인치·브라켓·벽걸이를 본문에 자연스럽게 3~5회 반복
+4. 본문: 소제목 4~5개, 1,400~2,000자 (충분한 정보량으로 신뢰도 상승)
+5. 첫 문단: 시공의 핵심 정보(지역, TV 크기, 거치대 종류) 요약
+6. 사진 배치: [📷 사진 삽입 위치: 설명] 로 표시
+7. 마지막 문단: 예약 문의 유도 + 담당자/연락처 테이블
+
+=== 출력 형식 (반드시 아래 구분자를 그대로 사용, 다른 텍스트 없이) ===
+
+##TITLE##
+블로그 제목 (30자 이내)
+##META##
+요약 설명 (150자 이내)
+##HTML##
+네이버 스마트에디터 붙여넣기용 HTML 본문
+##HASHTAGS##
+#해시태그1 #해시태그2 ... (15~20개 공백 구분)
+##END##
+
+HTML 본문 규칙:
+- 네이버 스마트에디터 ONE 최적화: <p>, <b>, <br> 태그 위주
+- 소제목: <p><b style="font-size:15pt;color:#1a1a1a;">✅ 소제목</b></p>
+- 핵심 키워드: <b>키워드</b> 강조 (문단당 1~2개)
+- 문단: <p>내용</p>, 문단 사이 <br> 삽입
+- 사진 삽입 위치: <p>[📷 사진 삽입 위치: 시공 전/후/설치과정 설명]</p>
+- 시공 정보 요약 테이블: <p><b style="font-size:13pt;">📋 시공 정보 요약</b></p><table>...</table>
+- 담당자 문의 테이블: <p><b style="font-size:13pt;">📍 예약 및 문의</b></p><table>...</table>
+- 본문 1,400자 이상
+- 사진 설명과 연계해 실제 시공 후기처럼 생생하게 서술`;
+  }
+
+  /* ── 생성 ── */
   window.bgGenerate = async function() {
     bgClearErr();
     const key = document.getElementById('bg-apikey').value.trim();
     if (!key) { bgErr('Claude API 키를 입력해주세요.'); return; }
     if (bgImages.length === 0) { bgErr('시공 사진을 1장 이상 올려주세요.'); return; }
 
-    const gv = id => document.getElementById(id).value.trim() || '정보 없음';
-    const address = document.getElementById('bg-address').value.trim();
-    const photoDesc = bgImages.map((img,i)=>`사진 ${i+1}: ${BG_ROLES.find(r=>r.id===img.role)?.label||img.role}`).join('\n');
-    const userText = `다음은 벽걸이 TV 설치 시공 정보입니다. 첨부된 사진을 직접 분석한 뒤 블로그 글을 작성해주세요.\n\n=== 첨부 사진 ${bgImages.length}장 ===\n${photoDesc}\n\n=== 시공 정보 ===\n- 시공 지역/주소: ${address||'정보 없음'}\n- TV 크기: ${gv('bg-tvsize')}\n- 거치대 종류: ${gv('bg-bracket')}\n- 벽면 재질: ${gv('bg-wall')}\n- 시공 비용: ${gv('bg-price')}\n- 추가 작업/특이사항: ${document.getElementById('bg-features').value.trim()||'없음'}\n- 담당자명: ${gv('bg-contact')}\n- 연락처: ${gv('bg-phone')}\n\n사진 위치에 [📷 사진N]을 반드시 단독 줄에 넣어주세요.`;
+    const address  = (document.getElementById('bg-address')?.value  || '').trim();
+    const tvSize   = (document.getElementById('bg-tvsize')?.value   || '').trim();
+    const bracket  = (document.getElementById('bg-bracket')?.value  || '').trim();
+    const wall     = (document.getElementById('bg-wall')?.value     || '').trim();
+    const price    = (document.getElementById('bg-price')?.value    || '').trim();
+    const features = (document.getElementById('bg-features')?.value || '').trim();
+    const contact  = (document.getElementById('bg-contact')?.value  || '').trim();
+    const phone    = (document.getElementById('bg-phone')?.value    || '').trim();
 
-    const SYS = `당신은 네이버 블로그 SEO에 최적화된 한국 벽걸이 TV 설치(출장 시공) 전문 블로거입니다. 첨부된 사진들을 직접 분석해 설치 전/후 상태, 벽면 마감, 거치대 형태, 선정리 상태 등을 파악하고, 제공된 시공 정보와 결합해 네이버 블로그에 바로 게시할 수 있는 글을 작성하세요.\n\n다음 네이버 SEO 기준을 반드시 지켜주세요:\n- 제목: 핵심 키워드(지역명 + 벽걸이 TV 설치/출장설치)를 앞쪽에 포함, 25자 내외\n- 본문: 1,000~1,500자 내외, 소제목 3~4개로 구조화\n- 핵심 키워드(지역명, 'TV 설치', '벽걸이', '출장설치' 등)를 본문에 자연스럽게 3~5회 반복\n- 첫 문단에 시공의 핵심 정보(지역, TV 크기, 거치대 종류) 요약\n- 과장된 광고 문구 대신 정보성·신뢰감 있는 톤으로 작성\n- 글 마지막에 문의 유도 문장과 담당자명/연락처 표기\n- 글 맨 마지막 줄에 해시태그 15~20개 (지역명, TV설치, 벽걸이TV, 출장설치 등)\n\n사진 배치 규칙:\n- 각 사진을 본문 내 가장 자연스러운 위치에 배치하세요\n- 사진 위치에는 반드시 단독 줄에 [📷 사진N] 형식으로 표시하세요 (N은 사진 번호)\n- 모든 사진을 한 번씩 사용하고 같은 사진을 두 번 쓰지 마세요\n\n출력 순서: 제목 → 본문(소제목 + 사진 위치 포함) → 문의 안내 → 해시태그`;
+    let userText = `TV 벽걸이 시공 정보입니다. 사진을 분석하고 구분자 형식으로만 응답하세요.\n\n=== 시공 정보 ===\n`;
+    if (address)  userText += `- 시공 지역/주소: ${address}\n`;
+    if (tvSize)   userText += `- TV 크기: ${tvSize}\n`;
+    if (bracket)  userText += `- 브라켓/거치대 종류: ${bracket}\n`;
+    if (wall)     userText += `- 벽면 재질: ${wall}\n`;
+    if (price)    userText += `- 시공 비용: ${price}\n`;
+    if (features) userText += `- 특이사항/홍보포인트: ${features}\n`;
+    if (contact || phone) {
+      userText += `\n=== 담당자 정보 (문의 테이블용) ===\n`;
+      if (contact) userText += `- 담당자명: ${contact}\n`;
+      if (phone)   userText += `- 연락처: ${phone}\n`;
+    }
 
     const btn = document.getElementById('bg-genbtn');
-    btn.disabled=true; btn.textContent='⟳ 생성 중…';
-    document.getElementById('bg-newbtn').style.display='none';
-    document.getElementById('bg-output').innerHTML='<div style="text-align:center;padding:60px 20px;color:var(--fg3);font-size:13px">⟳ 사진 분석 중…</div>';
-    document.getElementById('bg-outsub').textContent='생성 중입니다';
+    btn.disabled = true; btn.textContent = 'AI 분석 중...';
+    document.getElementById('bg-newbtn').style.display = 'none';
+    document.getElementById('bg-output').innerHTML = `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 20px;text-align:center;color:var(--fg3);gap:8px"><div style="font-size:22px;animation:spin .9s linear infinite;display:inline-block;">⟳</div><div style="font-size:13px;">사진 분석 + 블로그 글 작성 중…</div><div style="font-size:11px;color:#B8A898;margin-top:4px;">완료 후 각 섹션이 나타납니다</div></div>`;
+    document.getElementById('bg-outsub').textContent = '생성 중입니다...';
+    bgClearErr();
 
     try {
-      const imgBlocks = bgImages.map(img=>({ type:'image', source:{ type:'base64', media_type:img.mediaType, data:img.base64 } }));
+      const resized = await Promise.all(bgImages.map(img => bgResizeImage(img.dataUrl)));
+      const imgBlocks = bgImages.map(img => ({ type:'image', source:{ type:'base64', media_type:img.mediaType, data:img.base64 } }));
       const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method:'POST',
-        headers:{ 'Content-Type':'application/json', 'x-api-key':key, 'anthropic-version':'2023-06-01', 'anthropic-dangerous-direct-browser-access':'true' },
-        body:JSON.stringify({ model:'claude-sonnet-4-6', max_tokens:2500, system:SYS, messages:[{ role:'user', content:[...imgBlocks,{ type:'text', text:userText }] }] }),
+        method: 'POST',
+        headers: { 'Content-Type':'application/json', 'x-api-key':key, 'anthropic-version':'2023-06-01', 'anthropic-dangerous-direct-browser-access':'true' },
+        body: JSON.stringify({ model:'claude-sonnet-4-6', max_tokens:8000, system:bgBuildPrompt(), messages:[{ role:'user', content:[...imgBlocks,{ type:'text', text:userText }] }] }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error?.message||`API 오류 (${res.status})`);
-      const text = data.content.filter(b=>b.type==='text').map(b=>b.text).join('\n');
-      bgRenderResult(text, address);
+      if (!res.ok) throw new Error(data.error?.message || `API 오류 (${res.status})`);
+      const raw = data.content.filter(b => b.type === 'text').map(b => b.text).join('');
+      const parsed = {
+        post_title:       bgExtractSection(raw, 'TITLE'),
+        meta_description: bgExtractSection(raw, 'META'),
+        body_html:        bgInjectPhotos(bgExtractSection(raw, 'HTML'), resized),
+        hashtags:         bgExtractSection(raw, 'HASHTAGS'),
+      };
+      if (!parsed.post_title || !parsed.body_html) throw new Error('응답 형식 오류. 다시 시도해주세요.\n' + raw.slice(0, 300));
+      bgRenderResult(parsed, address);
     } catch(e) {
-      document.getElementById('bg-output').innerHTML='<div style="text-align:center;padding:60px 20px;color:var(--fg3)">⚠️ 생성 실패</div>';
+      document.getElementById('bg-output').innerHTML = EMPTY_MSG;
       bgErr(e.message);
     } finally {
-      btn.disabled=false; btn.textContent='✦ 블로그 초안 생성';
+      btn.disabled = false; btn.textContent = '✦ 블로그 초안 생성';
     }
   };
 
@@ -1586,9 +1767,9 @@ function showToast(msg,isErr) {
     /* 주소·TV크기만 초기화, 나머지(담당자·연락처 등)는 localStorage 값 유지 */
     ['bg-address','bg-tvsize'].forEach(id=>{ const el=document.getElementById(id); if(el) el.value=''; });
     bgLoadFields();
-    document.getElementById('bg-output').innerHTML='<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;padding:60px 20px;text-align:center;color:var(--fg3);gap:8px"><div style="font-size:36px;opacity:.4">📋</div><div>API 키와 사진, 시공 정보를 입력하고<br>생성 버튼을 누르세요</div></div>';
-    document.getElementById('bg-outsub').textContent='초안을 생성하면 여기에 나타납니다';
-    document.getElementById('bg-newbtn').style.display='none';
+    document.getElementById('bg-output').innerHTML = EMPTY_MSG;
+    document.getElementById('bg-outsub').textContent = '초안을 생성하면 여기에 나타납니다';
+    document.getElementById('bg-newbtn').style.display = 'none';
     bgClearErr();
   };
 })();
